@@ -1,8 +1,8 @@
 # scan-tools
 
-一批用于**资产测绘与云资源巡检**的独立小脚本：批量筛域名权重、批量向 ARL 派发扫描任务、巡检阿里云 / 腾讯云账号下的 ECS 实例与账单。
+一批用于**资产测绘与云资源巡检**的独立小脚本：批量筛域名权重、批量向 ARL 派发扫描任务、核验 EMQX 默认口令、巡检阿里云 / 腾讯云账号下的 ECS 实例与账单，以及在浏览器里预览公有 OBS 桶中的图片。
 
-每个目录彼此独立、可单独运行，没有统一的 CLI 入口，也不需要部署服务——填好凭证和清单，`node xxx.js` 就能跑。
+每个目录彼此独立、可单独运行，没有统一的 CLI 入口，也不需要部署服务——填好凭证和清单，`node xxx.js`（或浏览器打开文件）就能跑。
 
 ---
 
@@ -18,7 +18,9 @@
 | --- | --- |
 | 扫描、探测任何未授权的第三方资产 | 扫描自己公司/自己名下的资产 |
 | 对目标实施入侵、提权、植入、留后门 | 持有书面授权（渗透测试合同、委托书、授权书）的测试 |
-| 批量抓取、窃取、倒卖数据或个人信息 | 在 SRC / 众测平台**明确列出的范围**内测试 |
+| 对未授权设备尝试登录、核验弱口令（`emqx`） | 在 SRC / 众测平台**明确列出的范围**内测试 |
+| 遍历、枚举他人对象存储桶（`bucketFileView`） | 查看自己拥有且公开读取的桶 |
+| 批量抓取、窃取、倒卖数据或个人信息 | 在授权范围内做内部合规审计 |
 | 压测、DDoS、邮件/短信轰炸、恶意刷量 | 查询自己账号的云资源与账单 |
 | 绕过授权、隐藏痕迹、规避审计 | 用自己申请的 API Key 做合法数据查询 |
 | 将本项目或衍生工具用于上述行为的二次分发 | 学习、研究、内部合规审计 |
@@ -39,6 +41,8 @@
   - [arl：ARL 扫描任务批量派发](#arlarl-扫描任务批量派发)
   - [ali-ecs：阿里云资源与订单巡检](#ali-ecs阿里云资源与订单巡检)
   - [tencent-ecs：腾讯云资源与账单巡检](#tencent-ecs腾讯云资源与账单巡检)
+  - [emqx：EMQX 默认口令核验](#emqxemqx-默认口令核验)
+  - [bucketFileView：OBS 图片预览](#bucketfileviewobs-图片预览)
 - [凭证管理](#凭证管理)
 - [并发、限速与配额](#并发限速与配额)
 - [安全与合规](#安全与合规)
@@ -59,6 +63,8 @@
 | 多个云账号、多个地域的机器散落各处，资产不清 | `ali-ecs` / `tencent-ecs` 拉全地域实例清单，跨地域一次性汇总 |
 | 续费/到期失控，账单说不清 | `order.ts` 把订单和实例对账；腾讯云脚本直出余额与订单明细 |
 | 收到一个来源不明的 AK，想先确认它属于谁 | `sms.ts` 用 STS `GetCallerIdentity` 验证 AK 有效性并回显账号身份 |
+| 资产表里有一批 EMQX 管理端口，想确认是否仍用默认口令 | `emqx` 逐条请求 v5/v4/v3 登录接口，分别输出成功与失败清单 |
+| 公有 OBS 桶里全是对象Key，看不出哪些是图片 | `bucketFileView` 拉桶列表 XML，按扩展名过滤并生成缩略图墙 |
 
 ---
 
@@ -66,14 +72,18 @@
 
 | 模块 | 文件 | 语言 | 能力 | 外部依赖 |
 | --- | --- | --- | --- | --- |
-| `aizhan` | `index.js` | JS | 域名权重批量查询 + 阈值筛选 + CSV 导出 | 无（Node 18+ 原生 `fetch`） |
+| `aizhan` | `index.js` | JS (CJS) | 域名权重批量查询 + 阈值筛选 + TXT 结果落盘 | 无（Node 18+ 原生 `fetch`） |
 | `arl` | `arl.js` | JS (CJS) | ARL 任务批量创建、历史去重 | `axios` |
 | `ali-ecs` | `src/client.ts` | TypeScript | 阿里云 10 个地域 ECS 实例清单 | 阿里云 ECS SDK |
-| `ali-ecs` | `src/order.ts` | TypeScript | 实例 × 订单 对账（近 90 天） | 阿里云 ECS + BSS SDK |
+| `ali-ecs` | `src/order.ts` | TypeScript | 阿里云实例 × 订单对账（近 90 天） | 阿里云 ECS + BSS SDK |
 | `ali-ecs` | `src/sms.ts` | TypeScript | AccessKey 有效性校验（STS） | 阿里云 STS SDK |
 | `tencent-ecs` | `instances.js` | JS (ESM) | 腾讯云全地域 CVM 实例清单 | `tencentcloud-sdk-slim-nodejs` |
 | `tencent-ecs` | `accountBalance.js` | JS (ESM) | 账户余额（可用/现金/赠送金） | 同上 |
 | `tencent-ecs` | `dealsByCond.js` | JS (ESM) | 按时间段查订单明细 | 同上 |
+| `emqx` | `index.js` | JS (CJS) | EMQX 管理接口默认口令核验（v5 / v4 / v3） | `axios` |
+| `bucketFileView` | `obs.html` | 纯前端 HTML | 公有 OBS 桶对象列举 + 图片缩略图预览 | 无（浏览器原生 `fetch`） |
+
+> 根 `package.json` 中的 `@huaweicloud/huaweicloud-sdk-*`、`tencentcloud-sdk-nodejs-cvm/vpc` 目前**没有脚本引用**，是预留依赖，详见[安装](#安装)。
 
 ---
 
@@ -82,7 +92,9 @@
 ```
 scan-tools/
 ├── aizhan/
-│   └── index.js              # 域名权重筛查（API + HTML 双通道）
+│   ├── index.js              # 域名权重筛查（API + HTML 双通道）
+│   ├── urls.json             # 域名清单输入（数组或 { domains: [...] }）
+│   └── result.txt            # 运行后生成：全量结果 + 命中结果两张文本表
 ├── arl/
 │   ├── arl.js                # ARL 任务批量派发
 │   ├── url.json              # 任务清单输入（需自建）
@@ -97,8 +109,17 @@ scan-tools/
 ├── tencent-ecs/
 │   ├── instances.js
 │   ├── accountBalance.js
-│   └── dealsByCond.js
-├── package.json              # 根依赖（汇总所有 SDK）
+│   ├── dealsByCond.js
+│   └── package.json
+├── emqx/
+│   ├── index.js              # 默认口令核验脚本
+│   ├── assets.csv            # 目标清单（IP, 端口, 域名, url, ...）
+│   ├── weak-pwd.txt          # 运行后生成：核验成功的目标
+│   └── err-pwd.txt           # 运行后生成：核验失败的目标
+├── bucketFileView/
+│   └── obs.html              # 单文件 OBS 图片预览页，浏览器直接打开
+├── package.json              # 根依赖
+├── pnpm-workspace.yaml
 └── README.md
 ```
 
@@ -109,13 +130,14 @@ scan-tools/
 - **Node.js 18+**（`aizhan` 依赖全局 `fetch`）
 - 建议 **Node.js 22+**：`tencent-ecs/*.js` 使用 ESM `import` 语法，但 `tencent-ecs/package.json` 未声明 `"type": "module"`，Node 22 的语法自动探测可直接运行；在 18/20 上需补 `"type": "module"` 或改名为 `.mjs`。
 - **pnpm**（仓库声明 `packageManager: pnpm@12.18.0`，用 npm / yarn 也能装）
+- **浏览器**（仅 `bucketFileView`）：需要支持 `fetch` / `DOMParser` / `getElementsByTagNameNS` 的现代浏览器；桶需允许跨域读取（CORS），否则列表或图片加载会失败
 - 阿里云模块需 `tsc` 编译，产物在 `ali-ecs/dist/`（已被 `.gitignore` 忽略）
 
 ---
 
 ## 安装
 
-根目录安装（覆盖 `aizhan`、`arl`、`tencent-ecs` 的依赖）：
+根目录安装（`aizhan` 零依赖；`arl`、`emqx`、`tencent-ecs` 复用根依赖）：
 
 ```bash
 pnpm install
@@ -127,13 +149,18 @@ pnpm install
 cd ali-ecs && pnpm install && cd ..
 ```
 
+**依赖说明**：
+
+- 根 `package.json` 还包含 `@huaweicloud/huaweicloud-sdk-core/ecs/iam/vpc` 与 `tencentcloud-sdk-nodejs-cvm/vpc`，仓库中**暂无脚本引用**它们（`bucketFileView` 是纯前端页面，不调用 SDK），属于预留依赖；不需要的话可以删掉以加快安装。
+- `pnpm-workspace.yaml` 中的 `allowBuilds` 目前仍是占位文本，若安装时 `@alicloud/openapi-core` 的构建脚本被 pnpm 拦截，需把该值改为 `true`（或 `false`）后再安装。
+
 ---
 
 ## 快速开始
 
 | 目标 | 命令 |
 | --- | --- |
-| 筛域名权重 | 编辑 `aizhan/index.js` 顶部 `AIZHAN_PRIVATE_KEY` 与 `DOMAINS` → `node aizhan/index.js` |
+| 筛域名权重 | 填 `aizhan/index.js` 顶部的 `AIZHAN_PRIVATE_KEY`，在 `aizhan/urls.json` 写域名数组 → `node aizhan/index.js`，结果见 `aizhan/result.txt` |
 | 批量建 ARL 任务 | 准备 `arl/url.json`，填 `TOKEN` → `node arl/arl.js` |
 | 阿里云实例清单 | 填 `ali-ecs/src/client.ts` 的 AK → `cd ali-ecs && npx tsc && node dist/client.js` |
 | 阿里云实例×订单对账 | 同上，运行 `node dist/order.js` |
@@ -141,8 +168,12 @@ cd ali-ecs && pnpm install && cd ..
 | 腾讯云实例清单 | 填 `tencent-ecs/instances.js` 的 `secretId/secretKey` → `node tencent-ecs/instances.js` |
 | 腾讯云余额 | `node tencent-ecs/accountBalance.js` |
 | 腾讯云订单 | `node tencent-ecs/dealsByCond.js` |
+| EMQX 口令核验 | 从奇安信全球鹰导出 `assets.csv`（默认字段 + `url` / `备案单位` / `注册机构`）→ `node emqx/index.js`，结果写入 `weak-pwd.txt` / `err-pwd.txt` |
+| OBS 图片预览 | 改 `bucketFileView/obs.html` 里的 `BUCKET` → 浏览器直接打开该文件 |
 
 > 所有脚本的凭证目前都在**文件顶部常量**里（见[凭证管理](#凭证管理)）。跑之前先确认已经改成自己的，别把带 AK 的文件提交上去。
+>
+> `arl` 与 `emqx` 会向目标发起主动请求，**运行前必须确认目标已获授权**。
 
 ---
 
@@ -156,11 +187,11 @@ cd ali-ecs && pnpm install && cd ..
 
 ```mermaid
 flowchart TD
-    A["主域名列表 DOMAINS"] --> B["buildQueryList<br/>展开 main 与 www.main"]
+    A["urls.json 主域名清单"] --> B["buildQueryList<br/>展开 main 与 www"]
     B --> C["通道一：爱站 API"]
     B --> D["通道二：HTML 详情页"]
 
-    C --> C1["apistore.aizhan.com/baidurank/siteinfos 私钥<br/>domains 参数逗号分隔，每批 50 个，批间 500ms"]
+    C --> C1["apistore.aizhan.com/baidurank/siteinfos 私钥<br/>domains 参数以 | 分隔，每批 50 个，批间 500ms"]
     C1 --> C2["解析 data.success 的 pc_br 与 m_br"]
 
     D --> D1["www.aizhan.com/cha 域名 详情页<br/>逐个抓取，间隔 3~6s 随机"]
@@ -169,7 +200,7 @@ flowchart TD
     C2 --> E["按主域名聚合 main 与 www 两条记录"]
     D2 --> E
     E --> F{"任一满足即命中<br/>百度≥1 或 移动≥1 或 谷歌PR≥3"}
-    F -->|命中| G["权重 = 1，输出表格与 CSV"]
+    F -->|命中| G["权重 = 1，输出表格与 result.txt"]
     F -->|未命中| H["仅保留在明细表中"]
 ```
 
@@ -184,21 +215,35 @@ flowchart TD
 | 常量 | 说明 | 默认 |
 | --- | --- | --- |
 | `AIZHAN_PRIVATE_KEY` | 爱站 API 私钥（[apistore.aizhan.com](https://apistore.aizhan.com/) 申请） | 空，必填 |
-| `DOMAINS` | 主域名数组，无需带 `www.` | `[]` |
+| `URLS_FILE` | 域名清单路径 | `aizhan/urls.json` |
+| `RESULT_FILE` | 结果输出路径 | `aizhan/result.txt` |
 | `API_BATCH_SIZE` | 单次 API 请求的域名数 | 50 |
 | `HTML_DELAY_MIN/MAX` | HTML 抓取随机间隔（毫秒） | 3000 / 6000 |
+
+**输入 `aizhan/urls.json`**：支持两种格式，域名无需带 `www.`（脚本会自动展开）：
+
+```json
+["example.com", "foo.cn"]
+```
+
+```json
+{ "domains": ["example.com", "foo.cn"] }
+```
+
+读取时会 `trim()` 并过滤空值。
 
 **输出**：
 
 1. 控制台 `console.table` 打印全量结果（含未命中项，便于排查）；
 2. 控制台 `console.table` 打印命中域名及 `命中项`（如 `主域名(百度>=1); www(谷歌>=3)`）；
-3. 浏览器环境下自动下载 `qualified_any_weight.csv`（带 UTF-8 BOM，Excel 直接打开不乱码）；Node 环境仅打印表格。
+3. 写入 `aizhan/result.txt`：两张纯文本表格（全部结果 + 命中结果），每次运行覆盖，Node 环境即可使用，不依赖浏览器。
 
 **实现细节**：
 
 - API 业务码 `200000` 视为成功，非该码整批计入失败；API 未返回的域名同样计入 `failed`。
 - 单条 HTML 失败不影响整体，该域名 PR 记为 `null`，仍参与百度/移动判定。
 - 异常信息保留 HTTP 状态码，便于区分封禁与网络问题。
+- 私钥为空字符串或 `YOUR_PRIVATE_KEY_HERE` 都会直接提示并退出，不会发出请求。
 
 ---
 
@@ -355,6 +400,80 @@ client.DescribeDealsByCond({
 
 ---
 
+### emqx：EMQX 默认口令核验
+
+> **该模块会主动向目标的管理接口发起登录请求，等价于弱口令探测。严禁对未授权目标使用。** 详见[严禁用于任何危害性操作](#严禁用于任何危害性操作)。
+
+**数据来源**：`emqx/index.js` 中的备注说明，`assets.csv` 来自**奇安信全球鹰平台**的导出数据。导出时保留平台默认勾选的字段，并额外勾选 `url`、`备案单位`、`注册机构`。
+
+**输入 `emqx/assets.csv`**：第一行是表头（会被跳过），后续每行按逗号切分，脚本只消费 `IP`、`端口`、`url` 三列（第 3 列"域名"不参与请求），`备案单位`、`注册机构`仅供留档。
+
+```csv
+IP,端口,域名,url,备案单位,注册机构
+127.0.0.1,18083,example.com,http://example.com:18083,某某有限公司,"Hangzhou Alibaba Advertising Co.,Ltd."
+```
+
+> 脚本用 `line.split(',')` 裸切分、不解析 CSV 引号；含逗号的字段（如示例中的注册机构）必须放在 `url` 之后，否则会把 URL 截断。
+
+**核验逻辑**：固定尝试 `admin` / `public` 这一组默认凭据，按版本从新到旧逐级测试，任一成功即停止：
+
+| 版本 | 请求 | 成功判定 |
+| --- | --- | --- |
+| EMQX 5.x | `POST {url}/api/v5/login` | HTTP 200 且响应含 `token` |
+| EMQX 4.x | `POST {url}/api/v4/auth` | HTTP 200 且 `code === 0` |
+| EMQX 3.x | `POST {url}/api/v3/auth` | HTTP 200 且 `code === 0` |
+
+**输出**（脚本结束时一次性写入，均为每行一个 URL）：
+
+- `emqx/weak-pwd.txt`：核验通过（存在默认口令）的 URL；
+- `emqx/err-pwd.txt`：三条接口都未通过的 URL（含网络失败、非 EMQX 服务等情况，无法区分）。
+
+**关键配置**：
+
+| 位置 | 说明 |
+| --- | --- |
+| `IS_IP_DEDUPLICATE` | 默认 `false`；改为 `true` 后按 `IP:端口` 跳过重复项 |
+| `axios.defaults.timeout` | 10000 ms；`validateStatus` 恒为 `true`，所有 HTTP 状态码都会进入响应判断 |
+| `checkUsernameAndPwd` 中的账号口令 | 写死的 `admin` / `public`，如需扩展字典在此处修改 |
+
+> 注意：3.x / 4.x 的 `/auth` 与 5.x 的 `/login` 都是**登录行为**，可能触发目标的登录锁定或告警；请确保有授权并控制目标数量。
+
+---
+
+### bucketFileView：OBS 图片预览
+
+单文件、纯前端工具：把**公有可读**的华为云 OBS 桶里的图片以缩略图墙的形式展示出来，不需要后端、不需要 AK/SK。
+
+**使用步骤**：
+
+1. 打开 `bucketFileView/obs.html`，把顶部 `BUCKET` 改为桶的访问域名（当前是脱敏占位值）；
+2. 用浏览器直接打开该文件（或放到任意静态服务器下）；
+3. 页面会展示 `共 N 个对象，其中图片 M 个`，并为每张图片生成卡片（缩略图 / 文件名 / 打开原图）。
+
+**工作流程**：
+
+```mermaid
+flowchart TD
+    A["GET BUCKET/ 拿 ListBucketResult XML"] --> B["DOMParser 解析<br/>getElementsByTagNameNS 兼容命名空间"]
+    B --> C{"返回 Error / AccessDenied ?"}
+    C -->|是| Z["页面显示 OBS 错误码"]
+    C -->|否| D["提取所有 Contents.Key"]
+    D --> E["按扩展名过滤图片<br/>jpg/png/gif/webp/bmp/svg/avif/ico/tiff"]
+    E --> F["Key 逐段 encodeURIComponent 后拼对象 URL"]
+    F --> G["渲染缩略图卡片；加载失败显示「无法预览」"]
+```
+
+**实现细节**：
+
+- 兼容带命名空间的 `ListBucketResult`，用 `getElementsByTagNameNS('*', name)` 取 `Key` / `Code` 等节点；
+- 私有桶会在 XML 里返回 `<Error><Code>AccessDenied</Code>...</Error>`，页面直接显示错误码；
+- 扩展名过滤不准时可手动启用注释中的 `isImageByHeader()`：对候选对象发 `HEAD` 请求，按 `content-type: image/*` 二次判断（需要桶允许 CORS `HEAD`）；
+- 图片 `<img>` 加载失败时替换为"无法预览"占位，不影响其他卡片。
+
+> **仅限自己拥有、且已开启公开读取与 CORS 的桶。** 遍历他人存储桶属于未授权访问，不在本项目允许范围内。
+
+---
+
 ## 凭证管理
 
 当前脚本的凭证都写在文件顶部常量里，**这是为了"复制即用"的临时做法**，开源使用请改成环境变量，至少不要提交：
@@ -385,8 +504,10 @@ const credential = {
 | 腾讯云实例 | `cvm:DescribeInstances`、`cvm:DescribeRegions` |
 | 腾讯云账单 | `billing:DescribeAccountBalance`、`billing:DescribeDealsByCond` |
 | ARL 建任务 | ARL 自身 token，不需要云凭证 |
+| EMQX 口令核验 | 固定账号 `admin` / 口令 `public`（写在脚本中），不需要云凭证 |
+| OBS 图片预览 | 匿名读取，不需要凭证；私有桶需签名，当前未实现 |
 
-除 ARL 建任务外全部是**只读接口**，建议使用子账号 + 只读策略，并开启操作审计。
+除 ARL 建任务和 EMQX 登录核验外全部是**只读接口**，建议使用子账号 + 只读策略，并开启操作审计。
 
 ---
 
@@ -396,6 +517,8 @@ const credential = {
 - **爱站 HTML**：无官方配额，但**反爬敏感**。脚本用 3~6 秒随机间隔 + 浏览器 UA + `Accept-Language` 降低触发风控的概率。这是"能跑通"与"被封 IP"之间的关键参数，**不建议调小**。
 - **阿里云 / 腾讯云**：`Describe*` 接口有限流（QPS 级别），本项目调用量（几十次）远低于阈值；若扩展到多账号循环，建议串行并加延时。
 - **腾讯云并发**：`instances.js` 对所有地域**同时**发起请求（`Promise.allSettled`）。地域数量通常在 20 以内，可接受；若要更保守，改成 `for` 循环 + `await` 即可。
+- **EMQX**：逐条串行、无间隔也无重试；单条超时 10 秒，目标多时耗时线性增长。缺少限速控制，建议在授权范围内自行加延时，避免触发目标风控或登录锁定。
+- **OBS 预览**：一次桶列表请求 + 图片按需加载；大桶首屏渲染较慢。可选的 `HEAD` 二次校验会显著增加请求量，默认关闭。
 
 ---
 
@@ -412,10 +535,13 @@ const credential = {
 | `arl` | 子域爆破、全端口扫描、服务识别、漏洞探测（nuclei） | **必须是书面授权的目标**。未授权扫描在中国大陆及其他多数司法辖区均可能构成违法 |
 | `aizhan` | 高频抓取第三方站点详情页 | 遵守目标站点 robots 协议与服务条款，保持 3~6s 间隔，勿调小 |
 | `ali-ecs` / `tencent-ecs` | 读取云账号资源与账单 | 仅限**你本人拥有或被授权管理**的账号；`sms.ts` 用于验证 AK 归属，不得用于他人在未授权情况下"试探"的凭证 |
+| `emqx` | 向管理接口发起登录请求（默认凭据），可能触发锁定或告警 | 仅限自己的设备或**明确书面授权**的测试范围；未授权登录尝试可能违法。清单来自全球鹰等测绘平台，不等于目标已授权，不能因为"平台上有"就直接核验 |
+| `bucketFileView` | 列举对象存储桶中的 Key（可能包含敏感文件名） | 仅限自己拥有且公开可读的桶；不要遍历他人桶，也不要转发列举结果 |
 
 **其他合规要求**：
 
-- 仓库中不应出现真实 AK/SK、token、客户域名清单。`history.txt`、`url.json` 若含敏感项目信息，提交前请清空或加入 `.gitignore`。
+- 所有可执行脚本与页面文件的头部都带有「严禁用于任何危害性操作」声明（其中 `arl` 还会在启动时打印授权提示）；二次分发或改写时请保留。
+- 仓库中不应出现真实 AK/SK、token、客户域名清单。`history.txt`、`url.json`、`urls.json`、`assets.csv` 若含敏感项目信息，提交前请清空或加入 `.gitignore`。
 - 扫描前建议留存授权证明（授权书、合同、SRC 范围截图），并对自己的操作留痕（时间、目标、参数），便于事后自证合规。
 - 发现漏洞后应遵循**负责任披露**：先报给资产所有者，不公开细节、不利用、不交易。
 - 因滥用本工具造成的一切直接或间接损失，作者不承担责任，亦不提供任何滥用协助。
@@ -429,13 +555,18 @@ const credential = {
 | 位置 | 限制 |
 | --- | --- |
 | `aizhan` | 爱站 API 单批上限 50，域名上千时耗时以小时计（HTML 通道占大头）；Google PR 依赖详情页 HTML 结构，改版即失效 |
-| `aizhan` | CSV 导出依赖浏览器 `document` / `Blob`，Node 下只打印表格 |
+| `aizhan` | 结果固定写入 `aizhan/result.txt` 且每次覆盖，仅纯文本表格，无 CSV / JSON 导出，路径不可配置 |
 | `arl` | 通过 `main()` 递归推进队列且**未 await**，清单规模大时存在递归压力，建议改为 `while` 循环 |
 | `arl` | 建任务后不轮询任务状态，成功与否只看创建接口返回码 |
 | `ali-ecs/client.ts` | 未做 `NextToken` 翻页，单地域**最多只取前 100 台**；`order.ts` 已实现翻页，可参照补齐 |
 | `ali-ecs/sms.ts` | 文件名与功能不一致（实为 AK 校验）；`.ts` 中混用 CJS `require`，依赖 `esModuleInterop` 才能编译 |
 | `tencent-ecs` | 未声明 `"type": "module"`，低版本 Node 直接运行会报 `Cannot use import statement` |
-| 全局 | 无统一 CLI、无参数解析、无配置文件、无日志落盘；输出仅控制台 |
+| `emqx` | 只核验 `admin` / `public` 一组凭据，不是通用弱口令爆破工具；无并发控制、无重试、无进度持久化 |
+| `emqx` | `IS_IP_DEDUPLICATE` 默认 `false`，清单中同 `IP:端口` 的重复行会被重复请求；`main()` 递归未 await；CSV 按逗号裸切分、不解析引号，含逗号的字段只能放在 `url` 之后 |
+| `bucketFileView` | 只读取桶列表第一页（OBS 默认最多 1000 个 Key），未实现 continuation-token 翻页 |
+| `bucketFileView` | 私有桶或未配置 CORS 时列表 / 图片会失败；扩展名过滤不等于真实类型，图片识别可能误判 |
+| 全局 | 华为云 SDK 与 `tencentcloud-sdk-nodejs-cvm/vpc` 为未使用的预留依赖；`pnpm-workspace.yaml` 的 `allowBuilds` 仍是占位文本 |
+| 全局 | 无统一 CLI、无参数解析、无配置文件、无日志落盘；输出仅控制台和少数固定文件 |
 | 全局 | 凭证硬编码在源码中 |
 
 ---
@@ -443,13 +574,25 @@ const credential = {
 ## FAQ
 
 **Q：`aizhan` 报"请先填入爱站 API 私钥"？**
-`AIZHAN_PRIVATE_KEY` 仍是占位值。另外请注意代码里的判断字符串是 `"YOUR_PRIVATE_KEY_HERE"`，直接留空**不会**触发该提示，但请求会失败——请填真实私钥。
+`AIZHAN_PRIVATE_KEY` 仍是空字符串或占位符 `YOUR_PRIVATE_KEY_HERE`，两种情况都会触发提示，请填真实私钥。
 
 **Q：`aizhan` 的谷歌 PR 全是 0 或 null？**
 两种可能：爱站详情页结构变化导致正则 `<img src=".../pr/..." alt="N">` 匹配失败；或请求被风控拦截（`HTML HTTP 403`）。先手动打开 `https://www.aizhan.com/cha/example.com/` 确认页面是否正常。
 
+**Q：`aizhan` 的域名清单放哪里？CSV 去哪了？**
+域名写在 `aizhan/urls.json`（数组或 `{ "domains": [...] }`），运行后结果写入 `aizhan/result.txt`；原先依赖浏览器的 CSV 下载已移除。
+
 **Q：`arl` 跑了没反应？**
 `url.json` 为空数组或空文件时 `shift()` 返回 `undefined`，脚本静默退出。确认文件是顶层 JSON 数组且至少有一条记录（可 `node -e "console.log(require('./arl/url.json').length)"` 自检）。
+
+**Q：`emqx/assets.csv` 从哪里导出？**
+按代码备注，数据来自奇安信全球鹰平台：在导出界面保留默认字段，另外勾选 `url`、`备案单位`、`注册机构`，导出的 CSV 表头应类似 `IP,端口,域名,url,备案单位,注册机构`。注意平台上有记录不等于已获授权，核验前仍需确认目标在授权范围内。
+
+**Q：`emqx/index.js` 跑完两个结果文件都是空的？**
+检查 `assets.csv` 第一行是否是表头、每行第 4 列（`url`）是否为可访问的完整地址（含 `http://`），以及前四列是否被未转义的逗号截断。核验通过的 URL 写入 `weak-pwd.txt`，其余（含网络失败）写入 `err-pwd.txt`，控制台也会逐条打印结果。
+
+**Q：`bucketFileView` 页面显示 `AccessDenied` 或图片全是"无法预览"？**
+`AccessDenied` 说明桶不是公有读；图片加载失败通常是桶未开放 CORS 或对象不是真实图片。确认你有该桶的管理权限，并检查桶的跨域规则是否允许当前页面来源。
 
 **Q：阿里云报 `Forbidden.RAM`？**
 子账号缺少对应 `Describe*` / `QueryOrders` 权限，按[最小权限建议](#凭证管理)授权。
@@ -458,7 +601,7 @@ const credential = {
 接口单位是分，脚本已 `/100`；如果自己改过代码，检查是否漏了换算。
 
 **Q：能商用吗？**
-代码以 ISC 协议开源，但**使用行为的合法性由使用者承担**，尤其是 `arl` 的扫描动作。
+代码以 ISC 协议开源，但**使用行为的合法性由使用者承担**，尤其是 `arl` 的扫描动作与 `emqx` 的登录核验。
 
 ---
 

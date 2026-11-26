@@ -1,4 +1,15 @@
 /**
+ * ===========================================================================
+ *  【严禁用于任何危害性操作】
+ *  本脚本仅允许用于你自己拥有或已获得明确书面授权的目标。
+ *  严禁用于未经授权的扫描、探测、数据获取等行为，否则可能触犯
+ *  《网络安全法》《数据安全法》《刑法》第 285 / 286 条。
+ *  后果由使用者自行承担，作者不承担任何责任，也不提供滥用支持。
+ *  无法确认已获授权时，请立即停止使用。
+ * ===========================================================================
+ */
+
+/**
  * 混合方案：API查百度+移动，HTML解析查谷歌
  * API: https://apistore.aizhan.com/baidurank/siteinfos/[私钥]?domains=a.com|b.com
  * HTML: https://www.aizhan.com/cha/[域名]/
@@ -8,11 +19,14 @@
  * 运行环境：Node.js 18+（零依赖）
  */
 
+const fs = require("fs");
+const path = require("path");
+
 // ================= 配置区 =================
 const AIZHAN_PRIVATE_KEY = ""; // 替换为你的爱站 API 私钥
 
-// 主域名列表
-const DOMAINS = [];
+const URLS_FILE = path.join(__dirname, "urls.json");
+const RESULT_FILE = path.join(__dirname, "result.txt");
 
 const API_BATCH_SIZE = 50;
 const HTML_DELAY_MIN = 3000;
@@ -22,6 +36,26 @@ const HTML_DELAY_MAX = 6000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const randomDelay = () =>
   sleep(HTML_DELAY_MIN + Math.random() * (HTML_DELAY_MAX - HTML_DELAY_MIN));
+
+/** 从 urls.json 读取域名列表 */
+function loadDomains() {
+  if (!fs.existsSync(URLS_FILE)) {
+    throw new Error(`找不到域名文件：${URLS_FILE}`);
+  }
+  const raw = fs.readFileSync(URLS_FILE, "utf8");
+  let data;
+  try {
+    data = JSON.parse(raw);
+  } catch (e) {
+    throw new Error(`urls.json 解析失败：${e.message}`);
+  }
+  // 兼容两种格式：["a.com", ...] 或 { "domains": ["a.com", ...] }
+  const list = Array.isArray(data) ? data : data.domains;
+  if (!Array.isArray(list)) {
+    throw new Error("urls.json 格式错误：应为数组或 { domains: [...] }");
+  }
+  return list.map((d) => String(d).trim()).filter(Boolean);
+}
 
 /** 生成查询列表：主域名 + www.主域名 */
 function buildQueryList(mainDomains) {
@@ -114,15 +148,81 @@ async function fetchGooglePr(domain) {
   return parseGooglePr(html);
 }
 
+// ========== 文本表格输出 ==========
+function toTextTable(rows, columns) {
+  if (!rows.length) return "  （无）\n";
+
+  const widths = columns.map((col) =>
+    Math.max(
+      col.length,
+      ...rows.map((r) => String(r[col] ?? "").length)
+    )
+  );
+
+  const sep =
+    "+" + widths.map((w) => "-".repeat(w + 2)).join("+") + "+";
+  const formatRow = (vals) =>
+    "| " +
+    vals.map((v, i) => String(v ?? "").padEnd(widths[i])).join(" | ") +
+    " |";
+
+  const lines = [sep, formatRow(columns), sep];
+  for (const r of rows) {
+    lines.push(formatRow(columns.map((c) => r[c])));
+  }
+  lines.push(sep);
+  return lines.join("\n") + "\n";
+}
+
+function writeResultFile(allResults, qualified) {
+  const parts = [];
+
+  parts.push("=".repeat(60));
+  parts.push("全部结果（API百度/移动 + HTML谷歌）");
+  parts.push("=".repeat(60));
+  parts.push(
+    toTextTable(allResults, [
+      "查询域名",
+      "主域名",
+      "百度权重",
+      "移动权重",
+      "谷歌PR",
+    ])
+  );
+
+  parts.push("\n" + "=".repeat(60));
+  parts.push(
+    "满足条件的主域名（百度>=1 或 移动>=1 或 谷歌>=3，任一满足权重记为1）"
+  );
+  parts.push("=".repeat(60));
+  parts.push(
+    toTextTable(qualified, [
+      "主域名",
+      "权重",
+      "主域名_百度",
+      "主域名_移动",
+      "主域名_谷歌",
+      "www_百度",
+      "www_移动",
+      "www_谷歌",
+      "命中项",
+    ])
+  );
+
+  fs.writeFileSync(RESULT_FILE, parts.join("\n"), "utf8");
+  console.log(`\n结果已写入：${RESULT_FILE}`);
+}
+
 // ========== 主流程 ==========
 async function main() {
-  if (AIZHAN_PRIVATE_KEY === "YOUR_PRIVATE_KEY_HERE") {
+  if (AIZHAN_PRIVATE_KEY === "YOUR_PRIVATE_KEY_HERE" || !AIZHAN_PRIVATE_KEY) {
     console.error("请先填入爱站 API 私钥（AIZHAN_PRIVATE_KEY）");
     return;
   }
 
+  const DOMAINS = loadDomains();
   const queryList = buildQueryList(DOMAINS);
-  console.log(`主域名 ${DOMAINS.length} 个，展开 www 后共 ${queryList.length} 个查询项\n`);
+  console.log(`从 urls.json 读取主域名 ${DOMAINS.length} 个，展开 www 后共 ${queryList.length} 个查询项\n`);
 
   // 第一步：API 查百度+移动
   console.log("=".repeat(50));
@@ -207,12 +307,11 @@ async function main() {
     }
   }
 
-  // 输出全部结果
+  // 控制台输出
   console.log("\n" + "=".repeat(50));
   console.log("全部结果（API百度/移动 + HTML谷歌）：");
   console.table(allResults);
 
-  // 输出筛选结果
   console.log("\n" + "=".repeat(50));
   console.log("满足条件的主域名（百度>=1 或 移动>=1 或 谷歌>=3，任一满足权重记为1）：");
   if (qualified.length) {
@@ -221,24 +320,8 @@ async function main() {
     console.log("  无");
   }
 
-  // 浏览器 CSV 下载
-  if (typeof document !== "undefined") {
-    const header =
-      "主域名,权重,主域名_百度,主域名_移动,主域名_谷歌,www_百度,www_移动,www_谷歌,命中项\n";
-    const csv = "\uFEFF" + header +
-      qualified.map((r) =>
-        [
-          r.主域名, r.权重, r.主域名_百度, r.主域名_移动, r.主域名_谷歌,
-          r.www_百度, r.www_移动, r.www_谷歌, `"${r.命中项}"`,
-        ].join(",")
-      ).join("\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = "qualified_any_weight.csv";
-    a.click();
-    console.log("CSV 已下载");
-  }
+  // 写入 result.txt
+  writeResultFile(allResults, qualified);
 
   return { allResults, qualified };
 }
