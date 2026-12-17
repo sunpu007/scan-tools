@@ -13,14 +13,15 @@ import ECS, * as $ECS from '@alicloud/ecs20140526';
 import BssOpenApi, * as $BSS from '@alicloud/bssopenapi20171214';
 import * as $OpenApi from '@alicloud/openapi-client';
 import Console from '@alicloud/tea-console';
+import aksk from './aksk';
 
 export default class Client {
   static async main(): Promise<void> {
     const config = new $OpenApi.Config({});
     // 您的AccessKey ID
-    config.accessKeyId = '';
+    config.accessKeyId = aksk.accessKeyId;
     // 您的AccessKey Secret
-    config.accessKeySecret = '';
+    config.accessKeySecret = aksk.accessKeySecret;
     config.connectTimeout = 5000;
     config.readTimeout = 5000;
 
@@ -30,18 +31,36 @@ export default class Client {
     bssConfig.endpoint = "business.aliyuncs.com";
     const bssClient = new BssOpenApi(bssConfig);
 
+    // 地域清单：国内 + 海外，注释掉的地域按需启用
     const regionIds = [
-      "cn-hangzhou",
-      "cn-shanghai",
-      "cn-qingdao",
-      "cn-beijing",
-      "cn-zhangjiakou",
-      "cn-huhehaote",
-      "cn-shenzhen",
-      "cn-heyuan",
-      "cn-chengdu",
-      "cn-hongkong"
-    ];
+    "cn-hangzhou",
+    "cn-shanghai",
+    // "cn-nanjing",
+    // "cn-fuzhou",
+    "cn-qingdao",
+    "cn-beijing",
+    "cn-zhangjiakou",
+    "cn-huhehaote",
+    // "cn-wulanchabu",
+    "cn-shenzhen",
+    "cn-heyuan",
+    // "cn-guangzhou",
+    "cn-chengdu",
+    "cn-hongkong",
+    "ap-southeast-1",
+    // "ap-southeast-2",
+    "ap-southeast-3",
+    "ap-southeast-5",
+    // "ap-southeast-7",
+    "ap-northeast-1",
+    // "ap-northeast-2",
+    // "ap-south-1",
+    "us-west-1",
+    "us-east-1",
+    "eu-central-1",
+    "eu-west-1",
+    "me-east-1"
+  ];;
 
     // ========== 分页获取BSS最近90天全部订单 ==========
     const instanceOrderMap = new Map<string, any>();

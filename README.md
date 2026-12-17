@@ -1,6 +1,6 @@
 # scan-tools
 
-一批用于**资产测绘与云资源巡检**的独立小脚本：批量筛域名权重、批量向 ARL 派发扫描任务、核验 EMQX 默认口令、巡检阿里云 / 腾讯云账号下的 ECS 实例与账单，以及在浏览器里预览公有 OBS 桶中的图片。
+一批用于**资产测绘与云资源巡检**的独立小脚本：批量筛域名权重、批量向 ARL 派发扫描任务、核验 EMQX / Sentinel 默认口令、识别阿里云 / 腾讯云 AccessKey 归属与权限、巡检云账号下的 ECS/CVM 实例与账单，以及在浏览器里预览公有 OBS 桶中的图片。
 
 每个目录彼此独立、可单独运行，没有统一的 CLI 入口，也不需要部署服务——填好凭证和清单，`node xxx.js`（或浏览器打开文件）就能跑。
 
@@ -18,7 +18,7 @@
 | --- | --- |
 | 扫描、探测任何未授权的第三方资产 | 扫描自己公司/自己名下的资产 |
 | 对目标实施入侵、提权、植入、留后门 | 持有书面授权（渗透测试合同、委托书、授权书）的测试 |
-| 对未授权设备尝试登录、核验弱口令（`emqx`） | 在 SRC / 众测平台**明确列出的范围**内测试 |
+| 对未授权设备尝试登录、核验弱口令（`emqx`、`sentinel`） | 在 SRC / 众测平台**明确列出的范围**内测试 |
 | 遍历、枚举他人对象存储桶（`bucketFileView`） | 查看自己拥有且公开读取的桶 |
 | 批量抓取、窃取、倒卖数据或个人信息 | 在授权范围内做内部合规审计 |
 | 压测、DDoS、邮件/短信轰炸、恶意刷量 | 查询自己账号的云资源与账单 |
@@ -42,6 +42,7 @@
   - [ali-ecs：阿里云资源与订单巡检](#ali-ecs阿里云资源与订单巡检)
   - [tencent-ecs：腾讯云资源与账单巡检](#tencent-ecs腾讯云资源与账单巡检)
   - [emqx：EMQX 默认口令核验](#emqxemqx-默认口令核验)
+  - [sentinel：Sentinel 默认口令核验](#sentinelsentinel-默认口令核验)
   - [bucketFileView：OBS 图片预览](#bucketfileviewobs-图片预览)
 - [凭证管理](#凭证管理)
 - [并发、限速与配额](#并发限速与配额)
@@ -62,8 +63,9 @@
 | 手动在 ARL 里一个个建任务，点几百次鼠标 | `arl` 读清单自动建任务，并做**本地 + 远程双重去重**，可反复续跑 |
 | 多个云账号、多个地域的机器散落各处，资产不清 | `ali-ecs` / `tencent-ecs` 拉全地域实例清单，跨地域一次性汇总 |
 | 续费/到期失控，账单说不清 | `order.ts` 把订单和实例对账；腾讯云脚本直出余额与订单明细 |
-| 收到一个来源不明的 AK，想先确认它属于谁 | `sms.ts` 用 STS `GetCallerIdentity` 验证 AK 有效性并回显账号身份 |
+| 收到一个来源不明的 AK，想先确认它属于谁 | 阿里云 `sms.ts` / `identity.ts`、腾讯云 `ListAttachedUserPolicies.js` 用 STS `GetCallerIdentity` 回显身份；后者还会列出子账号关联策略 |
 | 资产表里有一批 EMQX 管理端口，想确认是否仍用默认口令 | `emqx` 逐条请求 v5/v4/v3 登录接口，分别输出成功与失败清单 |
+| 同样有一批 Sentinel 管理端口 | `sentinel` 用相同清单格式请求 `/auth/login`，核验 `sentinel/sentinel` |
 | 公有 OBS 桶里全是对象Key，看不出哪些是图片 | `bucketFileView` 拉桶列表 XML，按扩展名过滤并生成缩略图墙 |
 
 ---
@@ -74,13 +76,18 @@
 | --- | --- | --- | --- | --- |
 | `aizhan` | `index.js` | JS (CJS) | 域名权重批量查询 + 阈值筛选 + TXT 结果落盘 | 无（Node 18+ 原生 `fetch`） |
 | `arl` | `arl.js` | JS (CJS) | ARL 任务批量创建、历史去重 | `axios` |
-| `ali-ecs` | `src/client.ts` | TypeScript | 阿里云 10 个地域 ECS 实例清单 | 阿里云 ECS SDK |
+| `ali-ecs` | `src/client.ts` | TypeScript | 阿里云 19 个地域 ECS 实例清单 | 阿里云 ECS SDK |
 | `ali-ecs` | `src/order.ts` | TypeScript | 阿里云实例 × 订单对账（近 90 天） | 阿里云 ECS + BSS SDK |
-| `ali-ecs` | `src/sms.ts` | TypeScript | AccessKey 有效性校验（STS） | 阿里云 STS SDK |
+| `ali-ecs` | `src/sms.ts` | TypeScript (CJS) | 旧版 AccessKey 校验（STS） | 阿里云 STS SDK |
+| `ali-ecs` | `src/identity.ts` | TypeScript (ESM) | AK 身份识别：主账号 / RAM 用户 / 角色 | 阿里云 STS SDK |
+| `ali-ecs` | `src/aksk.ts` | TypeScript | 凭证集中配置（所有 ali-ecs 脚本共用） | 无 |
 | `tencent-ecs` | `instances.js` | JS (ESM) | 腾讯云全地域 CVM 实例清单 | `tencentcloud-sdk-slim-nodejs` |
 | `tencent-ecs` | `accountBalance.js` | JS (ESM) | 账户余额（可用/现金/赠送金） | 同上 |
 | `tencent-ecs` | `dealsByCond.js` | JS (ESM) | 按时间段查订单明细 | 同上 |
+| `tencent-ecs` | `ListAttachedUserPolicies.js` | JS (CJS) | STS 识别 UIN + CAM 查询关联策略 | `tencentcloud-sdk-nodejs-sts/cam`（需另装） |
+| `tencent-ecs` | `aksk.js` | JS (ESM) | 凭证集中配置（所有 tencent-ecs 脚本共用） | 无 |
 | `emqx` | `index.js` | JS (CJS) | EMQX 管理接口默认口令核验（v5 / v4 / v3） | `axios` |
+| `sentinel` | `index.js` | JS (CJS) | Sentinel 默认口令核验（`/auth/login`） | `axios` |
 | `bucketFileView` | `obs.html` | 纯前端 HTML | 公有 OBS 桶对象列举 + 图片缩略图预览 | 无（浏览器原生 `fetch`） |
 
 > 根 `package.json` 中的 `@huaweicloud/huaweicloud-sdk-*`、`tencentcloud-sdk-nodejs-cvm/vpc` 目前**没有脚本引用**，是预留依赖，详见[安装](#安装)。
@@ -101,19 +108,28 @@ scan-tools/
 │   └── history.txt           # 运行历史，用于去重（自动写入）
 ├── ali-ecs/
 │   ├── src/
-│   │   ├── client.ts         # 实例清单
+│   │   ├── client.ts         # 实例清单（19 个地域）
 │   │   ├── order.ts          # 实例 + 订单对账
-│   │   └── sms.ts            # AK 校验（STS GetCallerIdentity）
+│   │   ├── sms.ts            # 旧版 AK 校验（CJS 写法）
+│   │   ├── identity.ts       # AK 身份识别（ESM 写法）
+│   │   └── aksk.ts           # 凭证集中配置：accessKeyId / accessKeySecret
 │   ├── package.json
 │   └── tsconfig.json         # tsc 编译到 dist/
 ├── tencent-ecs/
-│   ├── instances.js
-│   ├── accountBalance.js
-│   ├── dealsByCond.js
+│   ├── instances.js          # 全地域 CVM 实例清单
+│   ├── accountBalance.js     # 账户余额
+│   ├── dealsByCond.js        # 订单明细
+│   ├── ListAttachedUserPolicies.js  # STS 身份 + CAM 关联策略
+│   ├── aksk.js               # 凭证集中配置：secretId / secretKey
 │   └── package.json
 ├── emqx/
 │   ├── index.js              # 默认口令核验脚本
 │   ├── assets.csv            # 目标清单（IP, 端口, 域名, url, ...）
+│   ├── weak-pwd.txt          # 运行后生成：核验成功的目标
+│   └── err-pwd.txt           # 运行后生成：核验失败的目标
+├── sentinel/
+│   ├── index.js              # Sentinel 默认口令核验（结构与 emqx 相同）
+│   ├── assets.csv            # 目标清单，表头与 emqx/assets.csv 一致
 │   ├── weak-pwd.txt          # 运行后生成：核验成功的目标
 │   └── err-pwd.txt           # 运行后生成：核验失败的目标
 ├── bucketFileView/
@@ -132,12 +148,13 @@ scan-tools/
 - **pnpm**（仓库声明 `packageManager: pnpm@12.18.0`，用 npm / yarn 也能装）
 - **浏览器**（仅 `bucketFileView`）：需要支持 `fetch` / `DOMParser` / `getElementsByTagNameNS` 的现代浏览器；桶需允许跨域读取（CORS），否则列表或图片加载会失败
 - 阿里云模块需 `tsc` 编译，产物在 `ali-ecs/dist/`（已被 `.gitignore` 忽略）
+- `tencent-ecs/ListAttachedUserPolicies.js` 额外需要 `tencentcloud-sdk-nodejs-sts` 与 `tencentcloud-sdk-nodejs-cam`，**未写入 `package.json`**，需自行安装；该文件是 CJS `require` 加载 ESM 形式的 `aksk.js`，建议 Node 22.12+
 
 ---
 
 ## 安装
 
-根目录安装（`aizhan` 零依赖；`arl`、`emqx`、`tencent-ecs` 复用根依赖）：
+根目录安装（`aizhan` 零依赖；`arl`、`emqx`、`sentinel`、`tencent-ecs` 复用根依赖）：
 
 ```bash
 pnpm install
@@ -152,6 +169,7 @@ cd ali-ecs && pnpm install && cd ..
 **依赖说明**：
 
 - 根 `package.json` 还包含 `@huaweicloud/huaweicloud-sdk-core/ecs/iam/vpc` 与 `tencentcloud-sdk-nodejs-cvm/vpc`，仓库中**暂无脚本引用**它们（`bucketFileView` 是纯前端页面，不调用 SDK），属于预留依赖；不需要的话可以删掉以加快安装。
+- 若要运行腾讯云身份/策略脚本，再装两个未写入清单的依赖：`pnpm add tencentcloud-sdk-nodejs-sts tencentcloud-sdk-nodejs-cam`。
 - `pnpm-workspace.yaml` 中的 `allowBuilds` 目前仍是占位文本，若安装时 `@alicloud/openapi-core` 的构建脚本被 pnpm 拦截，需把该值改为 `true`（或 `false`）后再安装。
 
 ---
@@ -162,18 +180,21 @@ cd ali-ecs && pnpm install && cd ..
 | --- | --- |
 | 筛域名权重 | 填 `aizhan/index.js` 顶部的 `AIZHAN_PRIVATE_KEY`，在 `aizhan/urls.json` 写域名数组 → `node aizhan/index.js`，结果见 `aizhan/result.txt` |
 | 批量建 ARL 任务 | 准备 `arl/url.json`，填 `TOKEN` → `node arl/arl.js` |
-| 阿里云实例清单 | 填 `ali-ecs/src/client.ts` 的 AK → `cd ali-ecs && npx tsc && node dist/client.js` |
+| 阿里云实例清单 | 填 `ali-ecs/src/aksk.ts` → `cd ali-ecs && npx tsc && node dist/client.js` |
 | 阿里云实例×订单对账 | 同上，运行 `node dist/order.js` |
-| 校验 AK | 同上，运行 `node dist/sms.js` |
-| 腾讯云实例清单 | 填 `tencent-ecs/instances.js` 的 `secretId/secretKey` → `node tencent-ecs/instances.js` |
+| 校验 AK（旧版） | 同上，运行 `node dist/sms.js` |
+| 识别 AK 身份（新版） | 同上，运行 `node dist/identity.js` |
+| 腾讯云实例清单 | 填 `tencent-ecs/aksk.js` → `node tencent-ecs/instances.js` |
 | 腾讯云余额 | `node tencent-ecs/accountBalance.js` |
 | 腾讯云订单 | `node tencent-ecs/dealsByCond.js` |
+| 腾讯云身份 + 关联策略 | 装好 sts/cam SDK 后 `node tencent-ecs/ListAttachedUserPolicies.js` |
 | EMQX 口令核验 | 从奇安信全球鹰导出 `assets.csv`（默认字段 + `url` / `备案单位` / `注册机构`）→ `node emqx/index.js`，结果写入 `weak-pwd.txt` / `err-pwd.txt` |
+| Sentinel 口令核验 | 按同样表头准备 `sentinel/assets.csv` → `node sentinel/index.js`，结果写入 `weak-pwd.txt` / `err-pwd.txt` |
 | OBS 图片预览 | 改 `bucketFileView/obs.html` 里的 `BUCKET` → 浏览器直接打开该文件 |
 
-> 所有脚本的凭证目前都在**文件顶部常量**里（见[凭证管理](#凭证管理)）。跑之前先确认已经改成自己的，别把带 AK 的文件提交上去。
+> 云脚本的凭证已集中到 `ali-ecs/src/aksk.ts` 与 `tencent-ecs/aksk.js`（见[凭证管理](#凭证管理)）。跑之前先填成自己的，别把带 AK 的文件提交上去。
 >
-> `arl` 与 `emqx` 会向目标发起主动请求，**运行前必须确认目标已获授权**。
+> `arl`、`emqx` 与 `sentinel` 会向目标发起主动请求，**运行前必须确认目标已获授权**。
 
 ---
 
@@ -332,15 +353,15 @@ site_capture: false, nuclei_scan: false           // 默认关闭，按需开
 
 ### ali-ecs：阿里云资源与订单巡检
 
-三个独立入口，均为 TypeScript，`tsc` 编译后运行 `dist/` 下的产物。
+四个独立入口均为 TypeScript，`tsc` 编译后运行 `dist/` 下的产物；所有入口统一从 `src/aksk.ts` 读取 `accessKeyId` / `accessKeySecret`，连接与读超时均为 5 秒。
 
 **`client.ts` — 实例清单**
 
-遍历 10 个地域（杭州、上海、青岛、北京、张家口、呼和浩特、深圳、河源、成都、中国香港），`DescribeInstances` 每页 100 条，打印主机名、实例 ID、CPU、内存、规格、系统、状态。
+遍历 **19 个地域**：国内 10 个（杭州、上海、青岛、北京、张家口、呼和浩特、深圳、河源、成都、中国香港）+ 海外 9 个（新加坡、曼谷、雅加达、东京、硅谷、弗吉尼亚、法兰克福、伦敦、迪拜）；源码中另有若干注释掉的地域，按需启用。`DescribeInstances` 每页 100 条，打印主机名、实例 ID、CPU、内存、规格、系统、状态；单地域失败只打印错误并继续。
 
 **`order.ts` — 实例 × 订单对账**
 
-三者中逻辑最完整的一个，解决"这台机器属于哪张订单、花了多少钱、什么时候到期"：
+逻辑最完整的一个，解决"这台机器属于哪张订单、花了多少钱、什么时候到期"：
 
 1. 先用 BSS `QueryOrders` 拉近 **90 天**全部订单，`NextToken` 翻页，按 `ResourceInstanceId` 建索引 Map；
 2. 再逐地域 `DescribeInstances`（同样 `NextToken` 翻页），用 `instanceId` 反查订单；
@@ -355,22 +376,36 @@ bssConfig.endpoint = 'business.aliyuncs.com';
 new $ECS.DescribeInstancesRequest({ pageSize: 100, regionId, NextToken: ecsNextToken });
 ```
 
-**`sms.ts` — AccessKey 校验**
+**`sms.ts` — 旧版 AccessKey 校验（CJS）**
 
-> 文件名与内容不符（历史遗留），实际做的是 **STS 身份校验**。
+> 文件名与内容不符（历史遗留），实际做的是 **STS 身份校验**。新脚本请用 `identity.ts`。
 
-调用 `sts.aliyuncs.com` 的 `GetCallerIdentity`，成功则打印 `AccountId / Arn / UserId`，失败则输出 `error.code` 与 `error.message`，可区分是 ID 写错、Secret 写错还是子账号权限不足。
+调用 `sts.aliyuncs.com` 的 `GetCallerIdentity`，成功打印 `AccountId / Arn / UserId`，失败输出 `error.code` 与 `error.message`。因 `aksk.ts` 是 ESM 默认导出，此处用 `require('./aksk').default` 取值。
+
+**`identity.ts` — AK 身份识别（推荐）**
+
+同样调用 STS `GetCallerIdentity`，但以 ESM 写法输出更完整：`identityType`（`Account` / `RAMUser` / `AssumedRoleUser`）、`accountId`、`principalId`、`userId`、`arn`，并给出"主账号 / RAM 用户 / 角色临时凭证"的结论。
+
+**`aksk.ts` — 凭证集中配置**
+
+```ts
+export default {
+  accessKeyId: '',
+  accessKeySecret: '',
+}
+```
 
 ```bash
 npx tsc            # 编译到 dist/
-node dist/sms.js
+node dist/identity.js
+node dist/sms.js   # 旧版
 ```
 
 ---
 
 ### tencent-ecs：腾讯云资源与账单巡检
 
-三个 ESM 脚本，均基于 `tencentcloud-sdk-slim-nodejs`（按产品分包的精简 SDK，比完整包小得多）。
+三个 ESM 脚本基于 `tencentcloud-sdk-slim-nodejs`（按产品分包的精简 SDK）；新增的 `ListAttachedUserPolicies.js` 是 CJS 脚本，使用完整 SDK。所有脚本统一从 `aksk.js` 读取 `secretId` / `secretKey`，签名方式为 `TC3-HMAC-SHA256`，请求超时 30 秒。
 
 **`instances.js` — 全地域实例清单**
 
@@ -393,10 +428,25 @@ const presentYuan = data.PresentAccountBalance / 100 // 赠送金余额
 ```js
 client.DescribeDealsByCond({
   StartTime: '2026-08-01 00:00:00',
-  EndTime:   '2026-10-01 00:00:00',
+  EndTime:   '2026-12-11 00:00:00',
   Limit: 20, Offset: 0,
 })
 ```
+
+**`ListAttachedUserPolicies.js` — 身份与关联策略**
+
+两步查询：先用 STS 的 `GetCallerIdentity` 拿 `PrincipalId` / `AccountId`，判断是主账号还是子账号；再用 CAM 的 `ListAttachedUserAllPolicies` 查该 UIN 关联的策略（含用户组继承），打印策略名、类型（自定义 / 预设）与来源。
+
+```js
+camClient.ListAttachedUserAllPolicies({
+  TargetUin: Number(myUin), // 接口要求整数
+  Page: 1,
+  Rp: 200,                  // 每页上限 200；当前只取第一页
+  AttachType: 0,            // 直接关联 + 用户组继承
+})
+```
+
+> 需要 `sts:GetCallerIdentity` 与 `cam:ListAttachedUserAllPolicies` 权限，且需先安装 `tencentcloud-sdk-nodejs-sts` / `tencentcloud-sdk-nodejs-cam`。
 
 ---
 
@@ -440,6 +490,32 @@ IP,端口,域名,url,备案单位,注册机构
 
 ---
 
+### sentinel：Sentinel 默认口令核验
+
+> **该模块会主动向目标管理接口发起登录请求，严禁对未授权目标使用。** 详见[严禁用于任何危害性操作](#严禁用于任何危害性操作)。
+
+`sentinel` 是 `emqx` 的同构版本：清单读取、递归推进、IP 去重开关、结果落盘逻辑都一致，差异只在请求目标、凭据和传参方式。
+
+| 项 | `sentinel` | `emqx` |
+| --- | --- | --- |
+| 请求 | `POST {url}/auth/login` | v5 `/api/v5/login` → v4 `/api/v4/auth` → v3 `/api/v3/auth` |
+| 凭据 | `sentinel` / `sentinel` | `admin` / `public` |
+| 传参方式 | `params`（拼进 URL 查询字符串） | JSON body |
+| 成功判定 | HTTP 200 且 `data.code === 0` | 各版本接口分别判断 `token` / `code === 0` |
+
+**输入 `sentinel/assets.csv`**：表头与 `emqx/assets.csv` 一致（`IP,端口,域名,url,备案单位,注册机构`），脚本同样只消费 `IP`、`端口`、`url`，按逗号裸切分，不解析引号。`emqx` 的清单来源在代码里有备注，**`sentinel` 未注明来源**，请自行确认授权范围。
+
+**输出**：
+
+- `sentinel/weak-pwd.txt`：核验通过的 URL；
+- `sentinel/err-pwd.txt`：未通过或请求失败的 URL（两者无法区分）。
+
+**关键配置**：`IS_IP_DEDUPLICATE`（默认 `false`）、`axios.defaults.timeout`（10000 ms）、`validateStatus` 恒为 `true`；凭据写在 `checkUsernameAndPwd` 中。
+
+> 凭据通过 `params` 进入 URL 查询字符串，可能被代理、网关或目标访问日志记录；凭据与目标范围都请在授权测试前确认。
+
+---
+
 ### bucketFileView：OBS 图片预览
 
 单文件、纯前端工具：把**公有可读**的华为云 OBS 桶里的图片以缩略图墙的形式展示出来，不需要后端、不需要 AK/SK。
@@ -476,7 +552,12 @@ flowchart TD
 
 ## 凭证管理
 
-当前脚本的凭证都写在文件顶部常量里，**这是为了"复制即用"的临时做法**，开源使用请改成环境变量，至少不要提交：
+云脚本的凭证已集中到两个独立文件，各脚本直接引用，**不要把真实密钥提交上去**：
+
+- 阿里云：`ali-ecs/src/aksk.ts` → `accessKeyId` / `accessKeySecret`
+- 腾讯云：`tencent-ecs/aksk.js` → `secretId` / `secretKey`（ESM `export default`）
+
+这是为了"复制即用"的临时做法，开源使用请改成环境变量，至少不要提交：
 
 ```bash
 # .env 已被 .gitignore 忽略
@@ -500,14 +581,16 @@ const credential = {
 | --- | --- |
 | 阿里云实例清单 | `ecs:DescribeInstances` |
 | 阿里云订单对账 | 上述 + `bss:QueryOrders` |
-| 阿里云 AK 校验 | `sts:GetCallerIdentity` |
+| 阿里云 AK 校验（`sms.ts` / `identity.ts`） | `sts:GetCallerIdentity` |
 | 腾讯云实例 | `cvm:DescribeInstances`、`cvm:DescribeRegions` |
 | 腾讯云账单 | `billing:DescribeAccountBalance`、`billing:DescribeDealsByCond` |
+| 腾讯云身份 + 策略 | `sts:GetCallerIdentity`、`cam:ListAttachedUserAllPolicies` |
 | ARL 建任务 | ARL 自身 token，不需要云凭证 |
 | EMQX 口令核验 | 固定账号 `admin` / 口令 `public`（写在脚本中），不需要云凭证 |
+| Sentinel 口令核验 | 固定账号 `sentinel` / 口令 `sentinel`（写在脚本中，经 URL 查询参数发送） |
 | OBS 图片预览 | 匿名读取，不需要凭证；私有桶需签名，当前未实现 |
 
-除 ARL 建任务和 EMQX 登录核验外全部是**只读接口**，建议使用子账号 + 只读策略，并开启操作审计。
+除 ARL 建任务、EMQX 与 Sentinel 登录核验外全部是**只读接口**，建议使用子账号 + 只读策略，并开启操作审计。
 
 ---
 
@@ -515,9 +598,10 @@ const credential = {
 
 - **爱站 API**：按调用量计费，`API_BATCH_SIZE = 50` 是单次上限，脚本在批次间固定 `500ms` 间隔；域名很多时注意账户额度。
 - **爱站 HTML**：无官方配额，但**反爬敏感**。脚本用 3~6 秒随机间隔 + 浏览器 UA + `Accept-Language` 降低触发风控的概率。这是"能跑通"与"被封 IP"之间的关键参数，**不建议调小**。
-- **阿里云 / 腾讯云**：`Describe*` 接口有限流（QPS 级别），本项目调用量（几十次）远低于阈值；若扩展到多账号循环，建议串行并加延时。
+- **阿里云 / 腾讯云**：`Describe*` 接口有限流（QPS 级别），本项目调用量（几十次）远低于阈值；若扩展到多账号循环，建议串行并加延时。阿里云脚本连接/读超时均为 5 秒，`client.ts` / `order.ts` 遍历 19 个地域，海外地域延迟更高。
+- **腾讯云 CAM**：`ListAttachedUserPolicies.js` 只取策略第一页（`Rp: 200`），策略超过 200 条时需自行翻页。
 - **腾讯云并发**：`instances.js` 对所有地域**同时**发起请求（`Promise.allSettled`）。地域数量通常在 20 以内，可接受；若要更保守，改成 `for` 循环 + `await` 即可。
-- **EMQX**：逐条串行、无间隔也无重试；单条超时 10 秒，目标多时耗时线性增长。缺少限速控制，建议在授权范围内自行加延时，避免触发目标风控或登录锁定。
+- **EMQX / Sentinel**：逐条串行、无间隔也无重试；单条超时 10 秒，目标多时耗时线性增长。缺少限速控制，建议在授权范围内自行加延时，避免触发目标风控或登录锁定。
 - **OBS 预览**：一次桶列表请求 + 图片按需加载；大桶首屏渲染较慢。可选的 `HEAD` 二次校验会显著增加请求量，默认关闭。
 
 ---
@@ -534,14 +618,15 @@ const credential = {
 | --- | --- | --- |
 | `arl` | 子域爆破、全端口扫描、服务识别、漏洞探测（nuclei） | **必须是书面授权的目标**。未授权扫描在中国大陆及其他多数司法辖区均可能构成违法 |
 | `aizhan` | 高频抓取第三方站点详情页 | 遵守目标站点 robots 协议与服务条款，保持 3~6s 间隔，勿调小 |
-| `ali-ecs` / `tencent-ecs` | 读取云账号资源与账单 | 仅限**你本人拥有或被授权管理**的账号；`sms.ts` 用于验证 AK 归属，不得用于他人在未授权情况下"试探"的凭证 |
+| `ali-ecs` / `tencent-ecs` | 读取云账号资源与账单；识别 AK 归属与关联策略 | 仅限**你本人拥有或被授权管理**的账号；`sms.ts` / `identity.ts` / `ListAttachedUserPolicies.js` 不得用于他人在未授权情况下"试探"凭证或权限 |
 | `emqx` | 向管理接口发起登录请求（默认凭据），可能触发锁定或告警 | 仅限自己的设备或**明确书面授权**的测试范围；未授权登录尝试可能违法。清单来自全球鹰等测绘平台，不等于目标已授权，不能因为"平台上有"就直接核验 |
+| `sentinel` | 向 `/auth/login` 发起登录请求（`sentinel/sentinel`，凭据在 URL 查询参数中） | 同上，必须书面授权；凭据可能落入访问日志，测试前确认日志与脱敏策略 |
 | `bucketFileView` | 列举对象存储桶中的 Key（可能包含敏感文件名） | 仅限自己拥有且公开可读的桶；不要遍历他人桶，也不要转发列举结果 |
 
 **其他合规要求**：
 
 - 所有可执行脚本与页面文件的头部都带有「严禁用于任何危害性操作」声明（其中 `arl` 还会在启动时打印授权提示）；二次分发或改写时请保留。
-- 仓库中不应出现真实 AK/SK、token、客户域名清单。`history.txt`、`url.json`、`urls.json`、`assets.csv` 若含敏感项目信息，提交前请清空或加入 `.gitignore`。
+- 仓库中不应出现真实 AK/SK、token、客户域名清单。重点检查 `ali-ecs/src/aksk.ts`、`tencent-ecs/aksk.js`、`arl/url.json`、`urls.json`、`assets.csv`；提交前请清空或加入 `.gitignore`。
 - 扫描前建议留存授权证明（授权书、合同、SRC 范围截图），并对自己的操作留痕（时间、目标、参数），便于事后自证合规。
 - 发现漏洞后应遵循**负责任披露**：先报给资产所有者，不公开细节、不利用、不交易。
 - 因滥用本工具造成的一切直接或间接损失，作者不承担责任，亦不提供任何滥用协助。
@@ -558,16 +643,19 @@ const credential = {
 | `aizhan` | 结果固定写入 `aizhan/result.txt` 且每次覆盖，仅纯文本表格，无 CSV / JSON 导出，路径不可配置 |
 | `arl` | 通过 `main()` 递归推进队列且**未 await**，清单规模大时存在递归压力，建议改为 `while` 循环 |
 | `arl` | 建任务后不轮询任务状态，成功与否只看创建接口返回码 |
-| `ali-ecs/client.ts` | 未做 `NextToken` 翻页，单地域**最多只取前 100 台**；`order.ts` 已实现翻页，可参照补齐 |
-| `ali-ecs/sms.ts` | 文件名与功能不一致（实为 AK 校验）；`.ts` 中混用 CJS `require`，依赖 `esModuleInterop` 才能编译 |
+| `ali-ecs/client.ts` | 未做 `NextToken` 翻页，单地域**最多只取前 100 台**；`order.ts` 已实现翻页，可参照补齐。地域清单扩到 19 个后耗时相应增加 |
+| `ali-ecs/sms.ts` | 文件名与功能不一致（实为 AK 校验）；旧版 CJS 写法，需用 `require('./aksk').default` 读取凭证；新版请用 `identity.ts` |
 | `tencent-ecs` | 未声明 `"type": "module"`，低版本 Node 直接运行会报 `Cannot use import statement` |
+| `tencent-ecs/ListAttachedUserPolicies.js` | 依赖未写入 `package.json` 的 sts / cam SDK；CJS `require` 加载 ESM 的 `aksk.js` 需 Node 22.12+；策略只取第一页（200 条） |
 | `emqx` | 只核验 `admin` / `public` 一组凭据，不是通用弱口令爆破工具；无并发控制、无重试、无进度持久化 |
 | `emqx` | `IS_IP_DEDUPLICATE` 默认 `false`，清单中同 `IP:端口` 的重复行会被重复请求；`main()` 递归未 await；CSV 按逗号裸切分、不解析引号，含逗号的字段只能放在 `url` 之后 |
+| `sentinel` | 与 `emqx` 同源实现：只核验一组 `sentinel/sentinel`，无并发控制、重试与进度持久化；递归未 await、默认不去重、CSV 裸切分等问题同样存在 |
+| `sentinel` | 凭据随 `params` 进入 URL 查询字符串，可能被代理 / 网关 / 访问日志记录；代码未注明清单来源 |
 | `bucketFileView` | 只读取桶列表第一页（OBS 默认最多 1000 个 Key），未实现 continuation-token 翻页 |
 | `bucketFileView` | 私有桶或未配置 CORS 时列表 / 图片会失败；扩展名过滤不等于真实类型，图片识别可能误判 |
 | 全局 | 华为云 SDK 与 `tencentcloud-sdk-nodejs-cvm/vpc` 为未使用的预留依赖；`pnpm-workspace.yaml` 的 `allowBuilds` 仍是占位文本 |
 | 全局 | 无统一 CLI、无参数解析、无配置文件、无日志落盘；输出仅控制台和少数固定文件 |
-| 全局 | 凭证硬编码在源码中 |
+| 全局 | 凭证虽已集中，但仍以明文写在两个 `aksk` 文件中；改成环境变量或密钥管理服务需自行改造 |
 
 ---
 
@@ -585,11 +673,23 @@ const credential = {
 **Q：`arl` 跑了没反应？**
 `url.json` 为空数组或空文件时 `shift()` 返回 `undefined`，脚本静默退出。确认文件是顶层 JSON 数组且至少有一条记录（可 `node -e "console.log(require('./arl/url.json').length)"` 自检）。
 
+**Q：云脚本的 AK/SK 填在哪？**
+阿里云填 `ali-ecs/src/aksk.ts`，腾讯云填 `tencent-ecs/aksk.js`，两个文件都是 ESM 默认导出；`sms.ts` 这类 CJS 脚本要用 `require('./aksk').default` 取值。提交前记得清空。
+
+**Q：`ListAttachedUserPolicies.js` 报 `Cannot find module`？**
+它用的 `tencentcloud-sdk-nodejs-sts`、`tencentcloud-sdk-nodejs-cam` 没写进根 `package.json`，先执行 `pnpm add tencentcloud-sdk-nodejs-sts tencentcloud-sdk-nodejs-cam`；若 `aksk.js` 加载报 ESM 错误，用 Node 22.12+ 运行。
+
+**Q：`sms.ts` 和 `identity.ts` 选哪个？**
+功能都是 STS 身份校验：前者是历史 CJS 写法，输出较简略；后者是 ESM 写法，输出 `identityType` / `accountId` / `principalId` 等并给出身份类型结论。新脚本建议使用 `identity.ts`。
+
 **Q：`emqx/assets.csv` 从哪里导出？**
 按代码备注，数据来自奇安信全球鹰平台：在导出界面保留默认字段，另外勾选 `url`、`备案单位`、`注册机构`，导出的 CSV 表头应类似 `IP,端口,域名,url,备案单位,注册机构`。注意平台上有记录不等于已获授权，核验前仍需确认目标在授权范围内。
 
 **Q：`emqx/index.js` 跑完两个结果文件都是空的？**
 检查 `assets.csv` 第一行是否是表头、每行第 4 列（`url`）是否为可访问的完整地址（含 `http://`），以及前四列是否被未转义的逗号截断。核验通过的 URL 写入 `weak-pwd.txt`，其余（含网络失败）写入 `err-pwd.txt`，控制台也会逐条打印结果。
+
+**Q：`sentinel` 与 `emqx` 有什么区别？**
+两者共用清单格式和处理流程；`sentinel` 只请求 `POST {url}/auth/login`，用 `sentinel/sentinel` 且凭据走 URL 查询参数，成功条件是 `data.code === 0`；`emqx` 按版本试三条接口，凭据走 JSON body。
 
 **Q：`bucketFileView` 页面显示 `AccessDenied` 或图片全是"无法预览"？**
 `AccessDenied` 说明桶不是公有读；图片加载失败通常是桶未开放 CORS 或对象不是真实图片。确认你有该桶的管理权限，并检查桶的跨域规则是否允许当前页面来源。

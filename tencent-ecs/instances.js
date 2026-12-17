@@ -10,14 +10,15 @@
  */
 
 import tencentcloud from 'tencentcloud-sdk-slim-nodejs'
+import aksk from './aksk.js';
 
 const CvmClient = tencentcloud.cvm.v20170312.Client
 
 // 公共凭证配置
 const credential = {
-  secretId: '',
-  secretKey: '',
-}
+  secretId: aksk.secretId, // 你的 SecretId
+  secretKey: aksk.secretKey, // 你的 SecretKey
+};
 
 // 先用一个默认地域创建 client，用于查询地域列表
 const defaultClient = new CvmClient({

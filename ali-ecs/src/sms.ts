@@ -9,9 +9,11 @@
  * ===========================================================================
  */
 
-// verify-ak.js
+// 旧版 CJS 写法的 AK 校验脚本；新脚本请使用 identity.ts
 const StsClient = require('@alicloud/sts20150401');
 const OpenApi = require('@alicloud/openapi-client');
+// aksk.ts 是 ESM default export，tsc 编译后需用 .default 取值
+const aksk = require('./aksk').default;
 
 async function verifyAccessKey(accessKeyId, accessKeySecret) {
   // 1. 构造配置
@@ -41,8 +43,8 @@ async function verifyAccessKey(accessKeyId, accessKeySecret) {
   }
 }
 
-// 从环境变量读取，避免密钥硬编码在脚本里
-const ak = '';
-const sk = '';
+// 凭证统一从 aksk.ts 读取；提交前请清空 aksk.ts 中的真实密钥
+const ak = aksk.accessKeyId;
+const sk = aksk.accessKeySecret;
 
 verifyAccessKey(ak, sk);

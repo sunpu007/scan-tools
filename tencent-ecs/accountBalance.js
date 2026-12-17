@@ -10,14 +10,12 @@
  */
 
 import tencentcloud from 'tencentcloud-sdk-slim-nodejs'
+import aksk from './aksk.js';
 
 const BillingClient = tencentcloud.billing.v20180709.Client
 
 const client = new BillingClient({
-  credential: {
-    secretId: '',
-    secretKey: '',
-  },
+  credential: aksk,
   region: '', // Billing 接口不需要 region
   profile: {
     signMethod: 'TC3-HMAC-SHA256',
