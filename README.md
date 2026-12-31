@@ -1,6 +1,6 @@
 # scan-tools
 
-一批用于**资产测绘与云资源巡检**的独立小脚本：批量筛域名权重、批量向 ARL 派发扫描任务、核验 EMQX / Sentinel / Seata 默认口令、识别阿里云 / 腾讯云 AccessKey 归属与权限、巡检云账号下的 ECS/CVM 实例与账单，以及在浏览器里预览公有 OBS 桶中的图片。
+一批用于**资产测绘与云资源巡检**的独立小脚本：批量筛域名权重、批量向 ARL 派发扫描任务、核验 EMQX / Sentinel / Seata / WVP 默认口令、识别阿里云 / 腾讯云 AccessKey 归属与权限、巡检云账号下的 ECS/CVM 实例与账单，以及在浏览器里预览公有 OBS 桶中的图片。
 
 每个目录彼此独立、可单独运行，没有统一的 CLI 入口，也不需要部署服务——填好凭证和清单，`node xxx.js`（或浏览器打开文件）就能跑。
 
@@ -18,7 +18,7 @@
 | --- | --- |
 | 扫描、探测任何未授权的第三方资产 | 扫描自己公司/自己名下的资产 |
 | 对目标实施入侵、提权、植入、留后门 | 持有书面授权（渗透测试合同、委托书、授权书）的测试 |
-| 对未授权设备尝试登录、核验弱口令（`emqx`、`sentinel`、`seata`） | 在 SRC / 众测平台**明确列出的范围**内测试 |
+| 对未授权设备尝试登录、核验弱口令（`emqx`、`sentinel`、`seata`、`wvp`） | 在 SRC / 众测平台**明确列出的范围**内测试 |
 | 遍历、枚举他人对象存储桶（`bucketFileView`） | 查看自己拥有且公开读取的桶 |
 | 批量抓取、窃取、倒卖数据或个人信息 | 在授权范围内做内部合规审计 |
 | 压测、DDoS、邮件/短信轰炸、恶意刷量 | 查询自己账号的云资源与账单 |
@@ -44,6 +44,7 @@
   - [emqx：EMQX 默认口令核验](#emqxemqx-默认口令核验)
   - [sentinel：Sentinel 默认口令核验](#sentinelsentinel-默认口令核验)
   - [seata：Seata 默认口令核验](#seataseata-默认口令核验)
+  - [wvp：WVP 默认口令核验](#wvpwvp-默认口令核验)
   - [bucketFileView：OBS 图片预览](#bucketfileviewobs-图片预览)
 - [凭证管理](#凭证管理)
 - [并发、限速与配额](#并发限速与配额)
@@ -68,6 +69,7 @@
 | 资产表里有一批 EMQX 管理端口，想确认是否仍用默认口令 | `emqx` 逐条请求 v5/v4/v3 登录接口，分别输出成功与失败清单 |
 | 同样有一批 Sentinel 管理端口 | `sentinel` 用相同清单格式请求 `/auth/login`，核验 `sentinel/sentinel` |
 | 还有 Seata 控制台端口 | `seata` 请求 `/api/v1/auth/login`，核验 `seata/seata` |
+| 还有 WVP（GB28181 视频平台）管理端口 | `wvp` 请求 `/api/user/login`，核验 `admin` 与脚本中写死的默认口令 |
 | 公有 OBS 桶里全是对象Key，看不出哪些是图片 | `bucketFileView` 拉桶列表 XML，按扩展名过滤并生成缩略图墙 |
 
 ---
@@ -91,6 +93,7 @@
 | `emqx` | `index.js` | JS (CJS) | EMQX 管理接口默认口令核验（v5 / v4 / v3） | `axios` |
 | `sentinel` | `index.js` | JS (CJS) | Sentinel 默认口令核验（`/auth/login`） | `axios` |
 | `seata` | `index.js` | JS (CJS) | Seata 默认口令核验（`/api/v1/auth/login`） | `axios` |
+| `wvp` | `index.js` | JS (CJS) | WVP 默认口令核验（`/api/user/login`） | `axios` |
 | `bucketFileView` | `obs.html` | 纯前端 HTML | 公有 OBS 桶对象列举 + 图片缩略图预览 | 无（浏览器原生 `fetch`） |
 
 > 根 `package.json` 中的 `@huaweicloud/huaweicloud-sdk-*`、`tencentcloud-sdk-nodejs-cvm/vpc` 目前**没有脚本引用**，是预留依赖，详见[安装](#安装)。
@@ -140,6 +143,11 @@ scan-tools/
 │   ├── assets.csv            # 目标清单，表头与 emqx/assets.csv 一致
 │   ├── weak-pwd.txt          # 运行后生成：核验成功的目标
 │   └── err-pwd.txt           # 运行后生成：核验失败的目标
+├── wvp/
+│   ├── index.js              # WVP 默认口令核验（结构与 emqx 相同）
+│   ├── assets.csv            # 目标清单，表头与 emqx/assets.csv 一致
+│   ├── weak-pwd.txt          # 运行后生成：核验成功的目标
+│   └── err-pwd.txt           # 运行后生成：核验失败的目标
 ├── bucketFileView/
 │   └── obs.html              # 单文件 OBS 图片预览页，浏览器直接打开
 ├── package.json              # 根依赖
@@ -162,7 +170,7 @@ scan-tools/
 
 ## 安装
 
-根目录安装（`aizhan` 零依赖；`arl`、`emqx`、`sentinel`、`seata`、`tencent-ecs` 复用根依赖）：
+根目录安装（`aizhan` 零依赖；`arl`、`emqx`、`sentinel`、`seata`、`wvp`、`tencent-ecs` 复用根依赖）：
 
 ```bash
 pnpm install
@@ -199,11 +207,12 @@ cd ali-ecs && pnpm install && cd ..
 | EMQX 口令核验 | 从奇安信全球鹰导出 `assets.csv`（默认字段 + `url` / `备案单位` / `注册机构`）→ `node emqx/index.js`，结果写入 `weak-pwd.txt` / `err-pwd.txt` |
 | Sentinel 口令核验 | 按同样表头准备 `sentinel/assets.csv` → `node sentinel/index.js`，结果写入 `weak-pwd.txt` / `err-pwd.txt` |
 | Seata 口令核验 | 按同样表头准备 `seata/assets.csv` → `node seata/index.js`，结果写入 `weak-pwd.txt` / `err-pwd.txt` |
+| WVP 口令核验 | 按同样表头准备 `wvp/assets.csv` → `node wvp/index.js`，结果写入 `weak-pwd.txt` / `err-pwd.txt` |
 | OBS 图片预览 | 改 `bucketFileView/obs.html` 里的 `BUCKET` → 浏览器直接打开该文件 |
 
 > 云脚本的凭证已集中到 `ali-ecs/src/aksk.ts` 与 `tencent-ecs/aksk.js`（见[凭证管理](#凭证管理)）。跑之前先填成自己的，别把带 AK 的文件提交上去。
 >
-> `arl`、`emqx`、`sentinel` 与 `seata` 会向目标发起主动请求，**运行前必须确认目标已获授权**。
+> `arl`、`emqx`、`sentinel`、`seata` 与 `wvp` 会向目标发起主动请求，**运行前必须确认目标已获授权**。
 
 ---
 
@@ -529,14 +538,16 @@ IP,端口,域名,url,备案单位,注册机构
 
 > **该模块会主动向目标管理接口发起登录请求，严禁对未授权目标使用。** 详见[严禁用于任何危害性操作](#严禁用于任何危害性操作)。
 
-与 `emqx` / `sentinel` 同构：清单读取、递归推进、IP 去重开关、结果落盘逻辑一致，差异只在请求地址和凭据。
+与 `emqx` / `sentinel` / `wvp` 同构：清单读取、递归推进、IP 去重开关、结果落盘逻辑一致，差异只在请求地址、HTTP 方法与凭据。
 
-| 项 | `seata` | `sentinel` | `emqx` |
-| --- | --- | --- | --- |
-| 请求 | `POST {url}/api/v1/auth/login` | `POST {url}/auth/login` | v5 `/api/v5/login` → v4 `/api/v4/auth` → v3 `/api/v3/auth` |
-| 凭据 | `seata` / `seata` | `sentinel` / `sentinel` | `admin` / `public` |
-| 传参方式 | JSON body | `params`（URL 查询字符串） | JSON body |
-| 成功判定 | HTTP 200 且 `data.code == 200`（宽松相等，兼容字符串 `200`） | HTTP 200 且 `data.code === 0` | 各版本分别判断 `token` / `code === 0` |
+四个默认口令核验模块对照：
+
+| 项 | `seata` | `sentinel` | `emqx` | `wvp` |
+| --- | --- | --- | --- | --- |
+| 请求 | `POST {url}/api/v1/auth/login` | `POST {url}/auth/login` | v5 `/api/v5/login` → v4 `/api/v4/auth` → v3 `/api/v3/auth` | `GET {url}/api/user/login` |
+| 凭据 | `seata` / `seata` | `sentinel` / `sentinel` | `admin` / `public` | `admin` / 脚本中写死的默认口令 |
+| 传参方式 | JSON body | `params`（URL 查询字符串） | JSON body | `params`（URL 查询字符串） |
+| 成功判定 | HTTP 200 且 `data.code == 200`（宽松相等，兼容字符串 `200`） | HTTP 200 且 `data.code === 0` | 各版本分别判断 `token` / `code === 0` | HTTP 200 且 `data.code == 0`（宽松相等） |
 
 **输入 `seata/assets.csv`**：表头与 `emqx/assets.csv` 一致（`IP,端口,域名,url,备案单位,注册机构`），只消费 `IP`、`端口`、`url`，按逗号裸切分；代码未注明清单来源，请自行确认目标在授权范围内。
 
@@ -545,6 +556,22 @@ IP,端口,域名,url,备案单位,注册机构
 **关键配置**：`IS_IP_DEDUPLICATE`（默认 `false`）、`axios.defaults.timeout`（10000 ms）、`validateStatus` 恒为 `true`；凭据写在 `checkUsernameAndPwd` 中。
 
 > 与 `emqx` 一样是登录行为，可能触发目标锁定或告警；请确保有授权并控制目标数量。
+
+---
+
+### wvp：WVP 默认口令核验
+
+> **该模块会主动向目标管理接口发起登录请求，严禁对未授权目标使用。** 详见[严禁用于任何危害性操作](#严禁用于任何危害性操作)。
+
+与 `emqx` / `sentinel` / `seata` 同构：清单读取、递归推进、IP 去重开关、结果落盘逻辑一致，差异只在请求地址、HTTP 方法与凭据，四者对照见[seata 章节](#seataseata-默认口令核验)。
+
+- **请求**：`GET {url}/api/user/login`（四个核验脚本中唯一使用 GET 的），账号固定为 `admin`，口令写死在 `checkUsernameAndPwd` 中，通过 `params` 拼进 URL 查询字符串；
+- **成功判定**：`status == 200 && data.code == 0`（宽松相等，兼容字符串形式的 `0`）；
+- **输入 `wvp/assets.csv`**：表头与 `emqx/assets.csv` 一致（`IP,端口,域名,url,备案单位,注册机构`），只消费 `IP`、`端口`、`url`，按逗号裸切分；代码未注明清单来源，请自行确认目标在授权范围内；
+- **输出**：`wvp/weak-pwd.txt`（核验通过）与 `wvp/err-pwd.txt`（未通过或请求失败，无法区分）；
+- **关键配置**：`IS_IP_DEDUPLICATE`（默认 `false`）、`axios.defaults.timeout`（10000 ms）、`validateStatus` 恒为 `true`。
+
+> 凭据随 `params` 进入 URL 查询字符串与 GET 请求路径，可能被代理、网关或目标访问日志记录；登录行为也可能触发锁定或告警，测试前请确认授权及日志脱敏策略。
 
 ---
 
@@ -621,9 +648,10 @@ const credential = {
 | EMQX 口令核验 | 固定账号 `admin` / 口令 `public`（写在脚本中），不需要云凭证 |
 | Sentinel 口令核验 | 固定账号 `sentinel` / 口令 `sentinel`（写在脚本中，经 URL 查询参数发送） |
 | Seata 口令核验 | 固定账号 `seata` / 口令 `seata`（写在脚本中，经 JSON body 发送） |
+| WVP 口令核验 | 固定账号 `admin` / 脚本中写死的默认口令（经 URL 查询参数发送） |
 | OBS 图片预览 | 匿名读取，不需要凭证；私有桶需签名，当前未实现 |
 
-除 ARL 建任务、EMQX 与 Sentinel 登录核验外全部是**只读接口**，建议使用子账号 + 只读策略，并开启操作审计。
+除 ARL 建任务与 EMQX / Sentinel / Seata / WVP 登录核验外全部是**只读接口**，建议使用子账号 + 只读策略，并开启操作审计。
 
 ---
 
@@ -634,7 +662,7 @@ const credential = {
 - **阿里云 / 腾讯云**：`Describe*` 接口有限流（QPS 级别），本项目调用量（几十次）远低于阈值；若扩展到多账号循环，建议串行并加延时。阿里云脚本连接/读超时均为 5 秒，`client.ts` / `order.ts` 遍历 19 个地域，海外地域延迟更高。
 - **腾讯云 CAM**：`ListAttachedUserPolicies.js` 只取策略第一页（`Rp: 200`），策略超过 200 条时需自行翻页。
 - **腾讯云并发**：`instances.js` 对所有地域**同时**发起请求（`Promise.allSettled`）。地域数量通常在 20 以内，可接受；若要更保守，改成 `for` 循环 + `await` 即可。
-- **EMQX / Sentinel / Seata**：逐条串行、无间隔也无重试；单条超时 10 秒，目标多时耗时线性增长。缺少限速控制，建议在授权范围内自行加延时，避免触发目标风控或登录锁定。
+- **EMQX / Sentinel / Seata / WVP**：逐条串行、无间隔也无重试；单条超时 10 秒，目标多时耗时线性增长。缺少限速控制，建议在授权范围内自行加延时，避免触发目标风控或登录锁定。
 - **OBS 预览**：一次桶列表请求 + 图片按需加载；大桶首屏渲染较慢。可选的 `HEAD` 二次校验会显著增加请求量，默认关闭。
 
 ---
@@ -655,6 +683,7 @@ const credential = {
 | `emqx` | 向管理接口发起登录请求（默认凭据），可能触发锁定或告警 | 仅限自己的设备或**明确书面授权**的测试范围；未授权登录尝试可能违法。清单来自全球鹰等测绘平台，不等于目标已授权，不能因为"平台上有"就直接核验 |
 | `sentinel` | 向 `/auth/login` 发起登录请求（`sentinel/sentinel`，凭据在 URL 查询参数中） | 同上，必须书面授权；凭据可能落入访问日志，测试前确认日志与脱敏策略 |
 | `seata` | 向 `/api/v1/auth/login` 发起登录请求（`seata/seata`） | 仅限自己的服务或**明确书面授权**的测试范围；未授权登录尝试可能违法 |
+| `wvp` | 向 `/api/user/login` 发起 GET 登录请求（`admin` + 默认口令，凭据在 URL 查询参数中） | 同上，必须书面授权；凭据可能落入访问日志，测试前确认日志与脱敏策略 |
 | `bucketFileView` | 列举对象存储桶中的 Key（可能包含敏感文件名） | 仅限自己拥有且公开可读的桶；不要遍历他人桶，也不要转发列举结果 |
 
 **其他合规要求**：
@@ -687,6 +716,8 @@ const credential = {
 | `sentinel` | 凭据随 `params` 进入 URL 查询字符串，可能被代理 / 网关 / 访问日志记录；代码未注明清单来源 |
 | `seata` | 与 `emqx` 同源实现：只核验一组 `seata/seata`，无并发控制、重试与进度持久化；递归未 await、默认不去重、CSV 裸切分等问题同样存在 |
 | `seata` | 成功判定用 `==` 宽松相等（容忍字符串 `200`），边界情况需自行确认；代码未注明清单来源 |
+| `wvp` | 与 `emqx` 同源实现：只核验一组 `admin` / 默认口令，无并发控制、重试与进度持久化；递归未 await、默认不去重、CSV 裸切分等问题同样存在 |
+| `wvp` | 凭据随 `params` 进入 GET 请求的 URL 查询字符串，可能被代理 / 网关 / 访问日志记录；成功判定用 `==` 宽松相等（容忍字符串 `0`）；代码未注明清单来源 |
 | `bucketFileView` | 只读取桶列表第一页（OBS 默认最多 1000 个 Key），未实现 continuation-token 翻页 |
 | `bucketFileView` | 私有桶或未配置 CORS 时列表 / 图片会失败；扩展名过滤不等于真实类型，图片识别可能误判 |
 | 全局 | 华为云 SDK 与 `tencentcloud-sdk-nodejs-cvm/vpc` 为未使用的预留依赖；`pnpm-workspace.yaml` 的 `allowBuilds` 仍是占位文本 |
@@ -730,6 +761,9 @@ const credential = {
 **Q：`seata` 与 `emqx` / `sentinel` 有什么区别？**
 三者共用清单格式和处理流程；`seata` 请求 `POST {url}/api/v1/auth/login`，凭据 `seata/seata` 走 JSON body，成功条件是 HTTP 200 且 `code == 200`（宽松相等）；`sentinel` 凭据走 URL 查询参数、判断 `code === 0`；`emqx` 按版本试三条接口。
 
+**Q：`wvp` 与 `emqx` / `sentinel` / `seata` 有什么区别？**
+四者共用清单格式和处理流程；`wvp` 是唯一用 `GET` 的，请求 `{url}/api/user/login`，固定账号 `admin` 与脚本中写死的默认口令经 URL 查询参数发送，成功条件是 HTTP 200 且 `code == 0`（宽松相等）。与 `sentinel` 一样凭据可能落入访问日志，测试前确认脱敏策略。
+
 **Q：`bucketFileView` 页面显示 `AccessDenied` 或图片全是"无法预览"？**
 `AccessDenied` 说明桶不是公有读；图片加载失败通常是桶未开放 CORS 或对象不是真实图片。确认你有该桶的管理权限，并检查桶的跨域规则是否允许当前页面来源。
 
@@ -740,7 +774,7 @@ const credential = {
 接口单位是分，脚本已 `/100`；如果自己改过代码，检查是否漏了换算。
 
 **Q：能商用吗？**
-代码以 ISC 协议开源，但**使用行为的合法性由使用者承担**，尤其是 `arl` 的扫描动作与 `emqx` / `sentinel` / `seata` 的登录核验。
+代码以 ISC 协议开源，但**使用行为的合法性由使用者承担**，尤其是 `arl` 的扫描动作与 `emqx` / `sentinel` / `seata` / `wvp` 的登录核验。
 
 ---
 
